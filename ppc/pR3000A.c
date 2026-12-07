@@ -104,6 +104,61 @@ static int HWRegUseCount;
 static int DstCPUReg;
 static int UniqueRegAlloc;
 
+#ifdef __WARPOS__
+/* Pinned PSX registers (SetEnv WSX_PIN n, the n busiest of wos_pin_order):
+ * each lives in its own host register (r29 down) across blocks. Inside the
+ * translated code that host register is the register's home: a block
+ * neither loads it at its start nor stores it at a linked end. psxRegs.GPR
+ * holds it only where C may look: a full flush before a C call stores it
+ * (it starts every block dirty), the exit stub's branch test and the
+ * dispatcher's way back to execute() store all of them, and the entry stub
+ * (wos_entry_stub) loads them when execute() starts translated code. */
+#define WOS_PIN_MAX 12
+static const int wos_pin_order[] = { 2, 3, 4, 8, 5, 12, 25, 9, 11, 10, 17, 16, 29, 31 };
+static int wos_pin_n = -1;
+static int wos_pin_reg[WOS_PIN_MAX];    /* PSX register */
+static int wos_pin_host[NUM_REGISTERS]; /* host register of a pinned PSX register (and LO, HI), else 0 */
+static int wos_pin_exit;                /* flushing for a block end: no stores of pinned registers */
+static u32 wos_entry_stub;
+u32 wos_entry_to;
+
+static void wos_pin_setup(void)
+{
+	int i;
+	if (wos_pin_n >= 0)
+		return;
+	wos_pin_n = wos_env_int("WSX_PIN", 8);
+	if (wos_pin_n < 0) wos_pin_n = 0;
+	if (wos_pin_n > WOS_PIN_MAX) wos_pin_n = WOS_PIN_MAX;
+	for (i = 0; i < wos_pin_n; i++) {
+		wos_pin_reg[i] = wos_pin_order[i];
+		wos_pin_host[wos_pin_order[i]] = 29 - i;
+	}
+	wos_log("dynarec: %d PSX registers pinned to host registers", wos_pin_n);
+}
+
+#define IsPinned(reg) (wos_pin_host[reg] != 0)
+#define wos_pin_exit_on() wos_pin_exit
+
+/* every pinned register into psxRegs.GPR, or back out of it (r31 = &psxRegs) */
+static void wos_pin_out(void)
+{
+	int i;
+	for (i = 0; i < wos_pin_n; i++)
+		STW(29 - i, OFFSET(&psxRegs, &psxRegs.GPR.r[wos_pin_reg[i]]), 31);
+}
+
+static void wos_pin_in(void)
+{
+	int i;
+	for (i = 0; i < wos_pin_n; i++)
+		LWZ(29 - i, OFFSET(&psxRegs, &psxRegs.GPR.r[wos_pin_reg[i]]), 31);
+}
+#else
+#define IsPinned(reg) 0
+#define wos_pin_exit_on() 0
+#endif
+
 static int GetFreeHWReg();
 static void InvalidateCPURegs();
 static void DisposeHWReg(int index);
@@ -143,14 +198,14 @@ static int GetFreeHWReg()
 		int i;
 	    // LRU algorith with a twist ;)
 	    for (i=0; i<NUM_HW_REGISTERS-1; i++) {
-		    if (!(HWRegisters[i].usage & HWUSAGE_RESERVED)) {
+		    if (!(HWRegisters[i].usage & HWUSAGE_RESERVED) && !HWRegisters[i].pin) {
 			    break;
 		    }
 	    }
 
 	    int least = HWRegisters[i].lastUsed; index = i;
 	    for (; i<NUM_HW_REGISTERS; i++) {
-		    if (!(HWRegisters[i].usage & HWUSAGE_RESERVED)) {
+		    if (!(HWRegisters[i].usage & HWUSAGE_RESERVED) && !HWRegisters[i].pin) {
 			    if (HWRegisters[i].usage == HWUSAGE_NONE && HWRegisters[i].code >= 13) {
 				    index = i;
 				    break;
@@ -165,7 +220,7 @@ static int GetFreeHWReg()
 		 // Cycle the registers
 		 if (HWRegisters[index].usage == HWUSAGE_NONE) {
 			for (; i<NUM_HW_REGISTERS; i++) {
-				if (!(HWRegisters[i].usage & HWUSAGE_RESERVED)) {
+				if (!(HWRegisters[i].usage & HWUSAGE_RESERVED) && !HWRegisters[i].pin) {
 					if (HWRegisters[i].usage == HWUSAGE_NONE &&
 						 HWRegisters[i].code >= 13 &&
 						 HWRegisters[i].lastUsed < least) {
@@ -368,7 +423,16 @@ static void ReleaseArgs()
 
 static void MapPsxReg32(int reg)
 {
-    int hwreg = GetFreeHWReg();
+    int hwreg;
+#ifdef __WARPOS__
+    if (IsPinned(reg)) {        /* always its own host register, which holds nothing else */
+        hwreg = GetHWRegFromCPUReg(wos_pin_host[reg]);
+        FlushHWReg(hwreg);
+        HWRegisters[hwreg].usage = HWUSAGE_NONE;
+        HWRegisters[hwreg].flush = NULL;
+    } else
+#endif
+    hwreg = GetFreeHWReg();
     HWRegisters[hwreg].flush = FlushPsxReg32;
     HWRegisters[hwreg].private = reg;
 
@@ -394,7 +458,7 @@ static void FlushPsxReg32(int hwreg)
 	}
 	#endif
 
-	if (HWRegisters[hwreg].usage & HWUSAGE_WRITE) {
+	if ((HWRegisters[hwreg].usage & HWUSAGE_WRITE) && !(HWRegisters[hwreg].pin && wos_pin_exit_on())) {
 		if (branch) {
 			/*int reguse = nextPsxRegUse(pc-8, reg);
 			if (reguse == REGUSE_NONE || (reguse & REGUSE_READ))*/ {
@@ -457,6 +521,15 @@ static int PutHWReg32(int reg)
 		return PutHWRegSpecial(REG_WZERO);
 	}
 
+#ifdef __WARPOS__
+	if (DstCPUReg != -1 && IsPinned(reg)) {    /* the value is in DstCPUReg: into its home */
+		int src = DstCPUReg, h;
+		DstCPUReg = -1;
+		h = PutHWReg32(reg);
+		MR(HWRegisters[h].code, src);
+		return h;
+	}
+#endif
 	if (DstCPUReg != -1 && IsMapped(reg)) {
 		if (HWRegisters[iRegs[reg].reg].code != DstCPUReg) {
 			int tmp = DstCPUReg;
@@ -669,6 +742,12 @@ static void iFlushReg(u32 nextpc, int reg) {
 	if (!IsMapped(reg) && IsConst(reg)) {
 		GetHWReg32(reg);
 	}
+#ifdef __WARPOS__
+	/* a pinned register stays in its home on the way to a block end: the
+	 * last flush decides (stored for a C call, kept for a linked end) */
+	if (IsPinned(reg) && (nextpc || wos_pin_exit))
+		return;
+#endif
 	if (IsMapped(reg)) {
 		if (nextpc) {
 			int use = nextPsxRegUse(nextpc, reg);
@@ -690,6 +769,25 @@ static void iFlushRegs(u32 nextpc) {
 		iFlushReg(nextpc, i);
 	}
 }
+
+#ifdef __WARPOS__
+/* A block end into translated code (a linked exit, the dispatcher): every
+ * pinned register in its home -- loaded again when a C call or an
+ * eviction took it out, a constant made -- and none of them stored. */
+static void wos_pin_exit_flush(void)
+{
+	int i;
+	wos_pin_exit = 1;
+	for (i = 0; i < wos_pin_n; i++) {
+		int r = wos_pin_reg[i];
+		if (!IsMapped(r))
+			GetHWReg32(r);
+	}
+	iFlushRegs(0);
+	FlushAllHWReg();
+	wos_pin_exit = 0;
+}
+#endif
 
 #ifdef __WARPOS__
 /* The block-to-block dispatcher, emitted at the start of the code buffer
@@ -742,6 +840,7 @@ static void wos_emit_dispatch(void)
 	B_DST(x2);
 	B_DST(x3);
 	B_DST(x4);
+	wos_pin_out();
 	wos_emit_exit();
 	wos_cache_flush_code((void *)wos_dispatch, (u32)ppcPtr - wos_dispatch);
 }
@@ -837,9 +936,11 @@ static void wos_emit_bt_stubs(void)
 		MFLR(3);
 		LWZ(3, 0, 3);
 		STW(3, OFFSET(&psxRegs, &psxRegs.pc), 31);
+		wos_pin_out();
 		LIW(12, (u32)psxBranchTest);
 		MTCTR(12);
 		BCTRL();
+		wos_pin_in();
 		{
 			s32 d = (s32)(wos_dispatch - (u32)ppcPtr);
 			INSTR = 0x48000000 | (d & 0x3fffffc);       /* b wos_dispatch */
@@ -866,7 +967,7 @@ static int wos_emit_block_exit(u32 branchPC, int backward, int cycles)
 		return 0;
 	if (wos_link < 0)
 		wos_link = wos_env_int("WSX_LINK", 1);
-	FlushAllHWReg();
+	wos_pin_exit_flush();
 	LI(4, cycles);
 	if (wos_link && psxRecLUT[branchPC >> 16]) {
 		u32 a = PC_REC(branchPC);
@@ -903,14 +1004,17 @@ static void wos_emit_branch_test(int backward)
 
 static void Return()
 {
-	iFlushRegs(0);
-	FlushAllHWReg();
 #ifdef __WARPOS__
+	wos_pin_exit_flush();
 	if (wos_dispatch) {
 		s32 d = (s32)(wos_dispatch - (u32)ppcPtr);
 		INSTR = 0x48000000 | (d & 0x3fffffc);   /* b wos_dispatch */
 		return;
 	}
+	wos_pin_out();      /* back to execute() */
+#else
+	iFlushRegs(0);
+	FlushAllHWReg();
 #endif
 	if (((u32)returnPC & 0x1fffffc) == (u32)returnPC) {
 		BA((u32)returnPC);
@@ -1534,6 +1638,16 @@ static void recReset() {
 	wos_bprof_n = 0;
 #endif
 #ifdef __WARPOS__
+	wos_pin_setup();
+	/* execute() starts translated code here when registers are pinned:
+	 * they come out of psxRegs, then the block (wos_entry_to) */
+	wos_entry_stub = (u32)ppcPtr;
+	wos_pin_in();
+	LIS(12, ((u32)&wos_entry_to + 0x8000) >> 16);
+	LWZ(12, (u32)&wos_entry_to & 0xffff, 12);
+	MTCTR(12);
+	BCTR();
+	wos_cache_flush_code((void *)wos_entry_stub, (u32)ppcPtr - wos_entry_stub);
 	wos_emit_dispatch();
 	wos_emit_mem_stubs();
 	wos_emit_bt_stubs();
@@ -1700,7 +1814,11 @@ __inline static void execute() {
 #ifdef __WARPOS__
 	/* r30 (PSXMEM, only the #if 0 paths used it as &psxM) holds the RAM
 	 * itself: the inline accesses use it as their base */
-	recRun(*recFunc, (u32)&psxRegs, (u32)psxM);
+	if (wos_pin_n > 0) {
+		wos_entry_to = (u32)*recFunc;
+		recRun((void (*)())wos_entry_stub, (u32)&psxRegs, (u32)psxM);
+	} else
+		recRun(*recFunc, (u32)&psxRegs, (u32)psxM);
 #else
 	recRun(*recFunc, (u32)&psxRegs, (u32)&psxM);
 #endif
@@ -1906,6 +2024,20 @@ static void recLUI()  {
     #endif // SHOW_DEBUG
 	if (!_Rt_) return;
 
+#ifdef __WARPOS__
+	/* lis into Rt's register: the old way flushed every mapped register
+	 * (and with pinned ones a store and a reload of each) for one constant.
+	 * SetEnv WSX_LUIMAP 0: as before. */
+	{
+		static int luimap = -1;
+		if (luimap < 0)
+			luimap = wos_env_int("WSX_LUIMAP", 1);
+		if (luimap) {
+			LIS(PutHWReg32(_Rt_), psxRegs.code & 0xffff);
+			return;
+		}
+	}
+#endif
     iFlushRegs(0);
     LIW(0, psxRegs.code);
     SLWI(0, 0, 16);
@@ -4526,12 +4658,29 @@ static void recRecompileInit()
 	}
 	iRegsTmp[0].k = 0;
 	iRegsTmp[0].state = ST_CONST;
+#ifdef __WARPOS__
+	/* a block starts with each pinned register in its home, dirty: psxRegs
+	 * may be behind, so the first flush before a C call stores it */
+	wos_pin_setup();
+	for (i = 0; i < wos_pin_n; i++) {
+		int r = wos_pin_reg[i], h;
+		for (h = 0; h < NUM_HW_REGISTERS && HWRegistersTmp[h].code != 29 - i; h++)
+			;
+		HWRegistersTmp[h].pin = r;
+		HWRegistersTmp[h].usage = HWUSAGE_PSXREG | HWUSAGE_WRITE;
+		HWRegistersTmp[h].flush = FlushPsxReg32;
+		HWRegistersTmp[h].private = r;
+		iRegsTmp[r].reg = h;
+		iRegsTmp[r].state = ST_MAPPED;
+	}
+#endif
 }
 // added xjsxjs197 end
 
 __inline static void recRecompile() {
 	u32 *ptr;
 	int i;
+	int ended = 0;
 
     // upd xjsxjs197 start
 	cop2readypc = 0;
@@ -4629,6 +4778,7 @@ __inline static void recRecompile() {
 	}
 	/* Tekken 3's wait for the vblank flag, as C up to the next event */
 	else if (wos_randwait_match(pc)) {
+		FlushAllHWReg();        /* it runs the loop on psxRegs.GPR */
 		CALLFunc((u32)wos_randwait_block);
 		FlushAllHWReg();
 		CALLFunc((u32)psxBranchTest);
@@ -4642,10 +4792,12 @@ __inline static void recRecompile() {
 	/* PsyQ's StGetNext: a poll for a movie frame that will fail again
 	 * lets the time run on to the next event */
 	if (wos_stnext_match(pc)) {
+		FlushAllHWReg();        /* they read ra: pinned registers into psxRegs */
 		CALLFunc((u32)wos_stnext_poll);
 	}
 	/* libgpu's queue dispatch, called while DMA2 is busy, the same way */
 	else if (wos_gpuqueue_match(pc)) {
+		FlushAllHWReg();
 		CALLFunc((u32)wos_gpuqueue_poll);
 	}
 #endif
@@ -4663,6 +4815,7 @@ __inline static void recRecompile() {
 
 		if (branch) {
 			branch = 0;
+			ended = 1;      /* the branch ended the block: no tail after it */
 			break;
 		}
 
@@ -4679,7 +4832,10 @@ __inline static void recRecompile() {
         }
 	}
 	}
-  if(!branch) {
+  /* the end of a block cut at 500 instructions (or by the code buffer's
+   * limit); a block ended by a branch has jumped away on every path, and
+   * this tail was unreachable code after it */
+  if(!branch && !ended) {
 	  iFlushRegs(pc);
 	  LIW(PutHWRegSpecial(PSXPC), pc);
 	  iRet();

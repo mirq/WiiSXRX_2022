@@ -149,6 +149,7 @@ typedef struct {
 
     void (*flush)(int hwreg);
     int private;
+    int pin;        /* WarpOS: the PSX register pinned here (wos_pin), else 0 */
 } HWRegister;
 
 #endif

@@ -32,6 +32,8 @@ static const struct WsxVar { UBYTE group; const char *name, *def, *desc; } vars[
     { 2, "WSX_FASTMEM", "1", "0: every dynarec load and store goes through C. Much slower; to find memory bugs." },
     { 2, "WSX_DISPATCH", "1", "0: translated blocks return through recRun instead of the dispatcher stub (A/B test)." },
     { 2, "WSX_LINK", "1", "0: no direct block linking; every jump goes back to the dispatcher (A/B test)." },
+    { 2, "WSX_PIN", "8", "PSX registers kept in host registers across blocks (0-12; 0: none, as before). The busiest first: v0 v1 a0 t0 a1 t4 t9 t1 ..." },
+    { 2, "WSX_LUIMAP", "1", "0: LUI flushes every register and goes through memory, as before (A/B test)." },
     { 2, "WSX_DELAYFAST", "1", "0: every load in a branch delay slot takes the slow check (as before; fights 58 -> 56 fps)." },
     { 2, "WSX_KEEPREGS", "1", "0: inline memory accesses give up all scratch registers (A/B test)." },
     { 2, "WSX_OUTLINE", "1", "0: memory access slow paths stay inline. Bigger code; the 7410's 32 KB instruction cache is the limit." },
@@ -107,4 +109,4 @@ static const struct WsxVar { UBYTE group; const char *name, *def, *desc; } vars[
     { 8, "MGLPPC_NOTCLFAST", "0", "1: no fast TCL draw path." },
     { 8, "MGLPPC_NOTCL7", "0", "1: no 7-dword TCL path." },
 };
-#define NVARS 94
+#define NVARS 96

@@ -755,6 +755,17 @@ void wos_pcprof_poll(unsigned presents)
                 Write(fh, &nb, 4);
                 Write(fh, s_pcs, nb * 8);
             }
+            {   /* then the code buffer's used part and the PSX RAM, so the
+                 * hot blocks can be disassembled on the host: size, bytes */
+                extern uint32_t *ppcPtr;
+                extern int8_t *psxM;
+                uint32_t used = (uint32_t)ppcPtr - (uint32_t)wos_recmem_base;
+                uint32_t ram = 0x200000;
+                Write(fh, &used, 4);
+                Write(fh, wos_recmem_base, used);
+                Write(fh, &ram, 4);
+                Write(fh, psxM, ram);
+            }
             Close(fh);
         }
         wos_log("[pcprof] %lu samples written to T:pcsamp.bin (wos_log at %p, code buffer %p)",
