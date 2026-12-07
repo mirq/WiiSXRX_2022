@@ -29,6 +29,8 @@ CPU speed | WSX_DISPATCH | 1 | 0: translated blocks return through recRun instea
 CPU speed | WSX_LINK | 1 | 0: no direct block linking; every jump goes back to the dispatcher (A/B test).
 CPU speed | WSX_PIN | 8 | PSX registers kept in host registers across blocks (0-12; 0: none, as before). The busiest first: v0 v1 a0 t0 a1 t4 t9 t1 ...
 CPU speed | WSX_LUIMAP | 1 | 0: LUI flushes every register and goes through memory, as before (A/B test).
+CPU speed | WSX_CTC2 | 1 | 0: GTE control register moves (CTC2/CFC2) through C with every register flushed, as before (A/B test).
+Diagnosis | WSX_GTETEST | - | n: at startup, n random register sets through RTPT, MVMVA and NCCT, fast and general paths; logs [gtetest] differences (must be 0).
 CPU speed | WSX_DELAYFAST | 1 | 0: every load in a branch delay slot takes the slow check (as before; fights 58 -> 56 fps).
 CPU speed | WSX_KEEPREGS | 1 | 0: inline memory accesses give up all scratch registers (A/B test).
 CPU speed | WSX_OUTLINE | 1 | 0: memory access slow paths stay inline. Bigger code; the 7410's 32 KB instruction cache is the limit.

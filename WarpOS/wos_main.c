@@ -587,11 +587,12 @@ static void run(void)
  * times in [prof] gte ops it tells the work from the cache misses. */
 static void gte_bench(void)
 {
-    extern void gteRTPT(psxCP2Regs *), gteNCCT(psxCP2Regs *), gteDPCS(psxCP2Regs *), gteNCLIP(psxCP2Regs *);
+    extern void gteRTPT(psxCP2Regs *), gteNCCT(psxCP2Regs *), gteDPCS(psxCP2Regs *), gteNCLIP(psxCP2Regs *), gteMVMVA(psxCP2Regs *);
     static const struct { const char *name; void (*f)(psxCP2Regs *); u32 code; int bigtr; } t[] = {
         { "RTPT", gteRTPT, 0x4a280030, 0 }, { "RTPT general", gteRTPT, 0x4a280030, 1 },
         { "NCCT", gteNCCT, 0x4a08043f, 0 }, { "NCCT general", gteNCCT, 0x4a08043f, 1 },
         { "DPCS", gteDPCS, 0x4a080010, 0 }, { "NCLIP", gteNCLIP, 0x4b400006, 0 },
+        { "MVMVA", gteMVMVA, 0x4a080012, 0 }, { "MVMVA general", gteMVMVA, 0x4a080012, 1 },
     };
     static psxCP2Regs r;
     u32 save = psxRegs.code;
@@ -683,6 +684,10 @@ int main(int argc, char **argv)
     }
     if (wos_env_int("WSX_GTEBENCH", 0))
         gte_bench();
+    if (wos_env_int("WSX_GTETEST", 0)) {
+        extern void gte_selftest(int n);
+        gte_selftest(wos_env_int("WSX_GTETEST", 0));
+    }
     if (wos_video_open() != 0) {
         wos_log("cannot open the display");
         rc = 20;

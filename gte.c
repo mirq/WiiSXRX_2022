@@ -593,6 +593,9 @@ void gteRTPS(psxCP2Regs *regs) {
     gteUpdateErrorFlag(regs);
 }
 
+#define GTE_UNLIKELY(c) __builtin_expect(!!(c), 0)
+/* WSX_GTETEST (gte_selftest): every fast path off, to compare against */
+int gte_force_general;
 /*
  * RTPT when no 44-bit MAC sum can overflow: |TR| < 2^30 keeps TR*4096 plus
  * three s16*s16 products inside 2^43, so the wraps and their flags are
@@ -601,7 +604,6 @@ void gteRTPS(psxCP2Regs *regs) {
  * memory, and every s16 store makes the compiler reload them (535
  * instructions a vertex on the 7410). Same results and flags.
  */
-#define GTE_UNLIKELY(c) __builtin_expect(!!(c), 0)
 static int gteRTPTFast(psxCP2Regs *regs, int sf, int lm) {
     const s32 trx = gteTRX, try_ = gteTRY, trz = gteTRZ;
     const s32 r11 = gteR11, r12 = gteR12, r13 = gteR13;
@@ -716,7 +718,7 @@ void gteRTPT(psxCP2Regs *regs) {
 #ifdef GTE_LOG
     GTE_LOG("GTE RTPT\n");
 #endif
-    if (gteRTPTFast(regs, shift != 0, lm))
+    if (!gte_force_general && gteRTPTFast(regs, shift != 0, lm))
         return;
     gteFLAG = 0;
 
@@ -770,6 +772,41 @@ static inline void gteMVMVAFarColorBug(psxCP2Regs *regs, const s16 matrix[9],
     }
 }
 
+/*
+ * MVMVA without the far-color bug when no 44-bit MAC sum can overflow:
+ * |T| < 2^30 keeps T*4096 plus three s16*s16 products inside 2^43, so the
+ * wraps and the MAC flags are no-ops; only the IR saturation flags remain.
+ * Worked in locals and stored once (the general version keeps FLAG in
+ * memory). Same results and flags.
+ */
+static int gteMVMVAFast(psxCP2Regs *regs, const s16 m[9], const s32 t[3],
+                        s32 vx, s32 vy, s32 vz, int sf, int lm) {
+    const s32 lo = lm ? 0 : -0x8000;
+    u32 flag = 0;
+    s32 mac[3];
+    int i;
+
+    for (i = 0; i < 3; i++)
+        if (GTE_UNLIKELY((u32)t[i] + 0x40000000U >= 0x80000000U))
+            return 0;
+    for (i = 0; i < 3; i++) {
+        const s64 v = ((s64)t[i] << 12) + (s64)(m[i * 3] * vx) +
+                      (s64)(m[i * 3 + 1] * vy) + (s64)(m[i * 3 + 2] * vz);
+        s32 mc = sf ? (s32)(v >> 12) : (s32)v, ir = mc;
+        mac[i] = mc;
+        if (GTE_UNLIKELY(ir > 0x7fff)) { ir = 0x7fff; flag |= 1U << (24 - i); }
+        else if (GTE_UNLIKELY(ir < lo)) { ir = lo; flag |= 1U << (24 - i); }
+        regs->CP2D.p[9 + i].sw.l = (s16)ir;
+    }
+    gteMAC1 = mac[0];
+    gteMAC2 = mac[1];
+    gteMAC3 = mac[2];
+    if (flag & GTE_FLAG_ERROR_MASK)
+        flag |= 1U << 31;
+    gteFLAG = flag;
+    return 1;
+}
+
 void gteMVMVA(psxCP2Regs *regs) {
     const int shift = GTE_SF(gteop) ? 12 : 0;
     const int mx = GTE_MX(gteop);
@@ -810,6 +847,9 @@ void gteMVMVA(psxCP2Regs *regs) {
     translation[1] = CV2(cv);
     translation[2] = CV3(cv);
 
+    if (cv != 2 && !gte_force_general &&
+        gteMVMVAFast(regs, matrix, translation, vx, vy, vz, shift != 0, lm))
+        return;
     if (cv == 2)
         gteMVMVAFarColorBug(regs, matrix, translation, vx, vy, vz, shift, lm);
     else
@@ -1084,7 +1124,7 @@ void gteNCCT(psxCP2Regs *regs) {
 #ifdef GTE_LOG
     GTE_LOG("GTE NCCT\n");
 #endif
-    if (gteNCCTFast(regs, shift != 0, lm))
+    if (!gte_force_general && gteNCCTFast(regs, shift != 0, lm))
         return;
     gteFLAG = 0;
     for (v = 0; v < 3; v++)
@@ -1315,3 +1355,56 @@ void gteCDP(psxCP2Regs *regs) {
     gtePushRGBFromMAC(regs);
     gteUpdateErrorFlag(regs);
 }
+
+#ifdef __WARPOS__
+/* SetEnv WSX_GTETEST n: n random register sets and opcodes through each
+ * operation with a fast path, once fast and once general; every one of
+ * the 64 GTE registers (FLAG too) must come out the same. Half the sets
+ * keep the translation vectors small (the fast paths take them), half are
+ * anything (the fast paths must decline). */
+extern void wos_log(const char *fmt, ...);
+void gte_selftest(int n)
+{
+    static const struct { const char *name; void (*f)(psxCP2Regs *); u32 code, opmask; } t[] = {
+        { "RTPT", gteRTPT, 0x4a000030, (1U << 19) | (1U << 10) },
+        { "MVMVA", gteMVMVA, 0x4a000012, (1U << 19) | (3U << 17) | (3U << 15) | (3U << 13) | (1U << 10) },
+        { "NCCT", gteNCCT, 0x4a00003f, (1U << 19) | (1U << 10) },
+    };
+    static psxCP2Regs in, a, b;
+    u32 seed = 12345, save = psxRegs.code;
+    int k, i, j;
+    for (k = 0; k < (int)(sizeof t / sizeof t[0]); k++) {
+        int bad = 0;
+        for (i = 0; i < n; i++) {
+            for (j = 0; j < 64; j++) {
+                seed = seed * 1103515245u + 12345u;
+                ((u32 *)&in)[j] = seed ^ (seed >> 15) * 0x9e3779b9u;
+            }
+            if (i & 1)      /* small TR, BK, FC: the fast paths */
+                for (j = 5; j < 8; j++) {
+                    in.CP2C.r[j] = (s32)in.CP2C.r[j] >> 3;
+                    in.CP2C.r[j + 8] = (s32)in.CP2C.r[j + 8] >> 3;
+                    in.CP2C.r[j + 16] = (s32)in.CP2C.r[j + 16] >> 3;
+                }
+            seed = seed * 1103515245u + 12345u;
+            psxRegs.code = t[k].code | (seed & t[k].opmask);
+            a = in; b = in;
+            gte_force_general = 0;
+            t[k].f(&a);
+            gte_force_general = 1;
+            t[k].f(&b);
+            gte_force_general = 0;
+            if (memcmp(&a, &b, sizeof a)) {
+                if (bad++ < 3)
+                    for (j = 0; j < 64; j++)
+                        if (((u32 *)&a)[j] != ((u32 *)&b)[j])
+                            wos_log("[gtetest] %s op %08lx: reg %d fast %08lx general %08lx", t[k].name,
+                                    (unsigned long)psxRegs.code, j,
+                                    (unsigned long)((u32 *)&a)[j], (unsigned long)((u32 *)&b)[j]);
+            }
+        }
+        wos_log("[gtetest] %s: %d of %d differ", t[k].name, bad, n);
+    }
+    psxRegs.code = save;
+}
+#endif

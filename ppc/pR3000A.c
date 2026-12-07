@@ -4485,11 +4485,56 @@ static void recSWC2w() {
 	wos_fast_write(4, (u32)psxMemWrite32);
 	cop2readypc = pc + (psxCP2time[_fFunct_(psxRegs.code)]<<2);
 }
+/* The control register moves in the translated code too (Tekken 3: ~1850
+ * CTC2 a frame, each a call with every register -- and the pinned ones --
+ * flushed and loaded again). FLAG (31) keeps the call. SetEnv WSX_CTC2 0:
+ * all of them through C, as before. */
+static int wos_ctc2 = -1;
+#define CP2C_OFF(n) OFFSET(&psxRegs, &psxRegs.CP2C.r[n])
+static void recCTC2w() {
+	int rd = _Rd_, t;
+	if (wos_ctc2 < 0)
+		wos_ctc2 = wos_env_int("WSX_CTC2", 1);
+	if (rd == 31 || !wos_ctc2) {
+		recCTC2();
+		return;
+	}
+	wos_cop2_idle();
+	t = GetHWReg32(_Rt_);
+	switch (rd) {
+	case 4: case 12: case 20: case 26: case 27: case 29: case 30:
+		EXTSH(0, t);
+		STW(0, CP2C_OFF(rd), GetHWRegSpecial(PSXREGS));
+		break;
+	default:
+		STW(t, CP2C_OFF(rd), GetHWRegSpecial(PSXREGS));
+		break;
+	}
+	cop2readypc = pc + (psxCP2time[_fFunct_(psxRegs.code)]<<2);
+}
+
+static void recCFC2w() {
+	if (wos_ctc2 < 0)
+		wos_ctc2 = wos_env_int("WSX_CTC2", 1);
+	if (!wos_ctc2) {
+		recCFC2();
+		return;
+	}
+	if (!_Rt_)
+		return;
+	wos_cop2_idle();
+	LWZ(PutHWReg32(_Rt_), CP2C_OFF(_Rd_), GetHWRegSpecial(PSXREGS));
+	cop2readypc = pc + (psxCP2time[_fFunct_(psxRegs.code)]<<2);
+}
+#define recCTC2_T recCTC2w
+#define recCFC2_T recCFC2w
 #define recMTC2_T recMTC2w
 #define recMFC2_T recMFC2w
 #define recLWC2_T recLWC2w
 #define recSWC2_T recSWC2w
 #else
+#define recCTC2_T recCTC2
+#define recCFC2_T recCFC2
 #define recMTC2_T recMTC2
 #define recMFC2_T recMFC2
 #define recLWC2_T recLWC2
@@ -4579,7 +4624,7 @@ static void (*recCP2[64])(struct psxCP2Regs *regs) = {
 };
 
 static void (*recCP2BSC[32])(struct psxCP2Regs *regs) = {
-	recMFC2_T, recNULL, recCFC2, recNULL, recMTC2_T, recNULL, recCTC2, recNULL,
+	recMFC2_T, recNULL, recCFC2_T, recNULL, recMTC2_T, recNULL, recCTC2_T, recNULL,
 	recNULL, recNULL, recNULL, recNULL, recNULL, recNULL, recNULL, recNULL,
 	recNULL, recNULL, recNULL, recNULL, recNULL, recNULL, recNULL, recNULL,
 	recNULL, recNULL, recNULL, recNULL, recNULL, recNULL, recNULL, recNULL
