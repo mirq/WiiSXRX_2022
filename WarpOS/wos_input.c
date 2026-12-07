@@ -9,14 +9,17 @@
  * a trip to the 68k, so a port is read every frame only while something
  * answers in it; an empty one is looked at again about once a second.
  *
- * PSX pad 1 is the keyboard and joystick port 1; pad 2 is joystick port 0
- * (the mouse port), present only while a stick or pad answers there.
+ * USB XInput pads: xinput.class's public status block, read from memory.
+ *
+ * PSX pad 1 is the keyboard, joystick port 1 and USB pad 1; pad 2 is joystick
+ * port 0 (the mouse port) and USB pad 2, present while either answers.
  */
 #include <string.h>
 
 #include "wos_input.h"
 #include "wos_sys.h"
 #include "wos_amiga.h"
+#include "../Gamecube/wiiSXconfig.h"
 
 #define AKEY_ESC      0x45
 #define AKEY_F5       0x54
@@ -65,9 +68,104 @@ static void set_default_keys(void)
  * about 5 ms on the A4000. SetEnv WSX_JOYPORTS 1 reads one port a frame. */
 static int s_joyports;
 
+/* USB XInput pads through xinput.class (Aminet driver/input/XInputClassic).
+ * The class keeps each pad's last report in a public block (semaphore
+ * "XInputClassic.1.status", its shared.h), read here straight from memory:
+ * no 68k trip a frame. Byte offsets of its 68k layout (2-byte aligned),
+ * read bytewise because the slots are not 4-byte aligned. */
+#define XI_MAGIC        0x58494331UL
+#define XI_OFF_MAGIC    0x2E
+#define XI_OFF_VERSION  0x32
+#define XI_OFF_SLOTS    0x4E
+#define XI_SLOT_SIZE    0x88
+#define XI_OFF_STAGE    0x00    /* ULONG; XI_ACTIVE = 3 */
+#define XI_OFF_REPORT   0x3C    /* UWORD buttons, UBYTE lt, rt, WORD lx, ly, rx, ry */
+static const volatile uint8_t *s_xi;
+
+static uint32_t xi_u32(const volatile uint8_t *p)
+{
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
+}
+
+/* An axis (-32768..32767) as a PSX stick byte, 128 the centre. */
+static uint8_t xi_axis(const volatile uint8_t *p, int invert)
+{
+    int v = (int8_t)p[0];               /* the high byte is enough */
+    return (uint8_t)(invert ? 127 - v : v + 128);
+}
+
+static void xi_find(void)
+{
+    struct SignalSemaphore *sem;
+    const volatile uint8_t *b;
+
+    if (!wos_env_int("WSX_XINPUT", 1))
+        return;
+    Forbid();
+    sem = FindSemaphore((STRPTR)"XInputClassic.1.status");
+    Permit();
+    if (!sem) {
+        wos_log("[input] no xinput.class: USB XInput pads off");
+        return;
+    }
+    b = (const volatile uint8_t *)sem;
+    if (xi_u32(b + XI_OFF_MAGIC) != XI_MAGIC || xi_u32(b + XI_OFF_VERSION) != 1) {
+        wos_log("[input] xinput.class block %08lx: unknown magic/version, pads off",
+                (unsigned long)sem);
+        return;
+    }
+    s_xi = b;
+    wos_log("[input] xinput.class found: USB pads 1 and 2 are PSX pads 1 and 2");
+}
+
+/* PSX buttons held on xinput.class's pad `slot` (0 or 1), 0 when none is
+ * there; its sticks into st. */
+static uint16_t xi_pad(int slot, WosPadState *st, int *active)
+{
+    /* XInput button bits 0..15 -> PSX: d-pad, Start, Back, sticks, LB, RB,
+     * Guide, -, A, B, X, Y. */
+    static const uint16_t map[16] = {
+        PSXB_UP, PSXB_DOWN, PSXB_LEFT, PSXB_RIGHT, PSXB_START, PSXB_SELECT,
+        PSXB_L3, PSXB_R3, PSXB_L1, PSXB_R1, 0, 0,
+        PSXB_CROSS, PSXB_CIRCLE, PSXB_SQUARE, PSXB_TRIANGLE
+    };
+    const volatile uint8_t *s, *r;
+    uint16_t xb, b = 0;
+    int i;
+
+    *active = 0;
+    /* The class may have been removed since: its block then fails the magic. */
+    if (!s_xi || xi_u32(s_xi + XI_OFF_MAGIC) != XI_MAGIC)
+        return 0;
+    s = s_xi + XI_OFF_SLOTS + slot * XI_SLOT_SIZE;
+    if (xi_u32(s + XI_OFF_STAGE) != 3)
+        return 0;
+    *active = 1;
+    r = s + XI_OFF_REPORT;
+    xb = (uint16_t)((r[0] << 8) | r[1]);
+    for (i = 0; i < 16; i++)
+        if (xb & (1u << i))
+            b |= map[i];
+    if (r[2] > 127) b |= PSXB_L2;
+    if (r[3] > 127) b |= PSXB_R2;
+    st->lx = xi_axis(r + 4, 0);
+    st->ly = xi_axis(r + 6, 1);
+    st->rx = xi_axis(r + 8, 0);
+    st->ry = xi_axis(r + 10, 1);
+    /* A digital PSX pad has no sticks: the left one works the d-pad. */
+    if (controllerType != CONTROLLERTYPE_ANALOG) {
+        if (st->lx < 64)  b |= PSXB_LEFT;
+        if (st->lx > 192) b |= PSXB_RIGHT;
+        if (st->ly < 64)  b |= PSXB_UP;
+        if (st->ly > 192) b |= PSXB_DOWN;
+    }
+    return b;
+}
+
 void wos_input_init(void)
 {
     s_joyports = wos_env_int("WSX_JOYPORTS", 0);
+    xi_find();
     set_default_keys();
     memset(s_keydown, 0, sizeof(s_keydown));
     memset(s_keylatch, 0, sizeof(s_keylatch));
@@ -266,14 +364,16 @@ ports:
 void wos_input_read_pad(int pad, WosPadState *st)
 {
     uint16_t held;
+    int xi;
 
+    st->lx = st->ly = st->rx = st->ry = 128;
+    held = xi_pad(pad, st, &xi);
     if (pad == 0) {
-        held = keyboard_buttons() | s_port_buttons[0];
+        held |= keyboard_buttons() | s_port_buttons[0];
         st->connected = 1;
     } else {
-        held = s_port_buttons[1];
-        st->connected = s_port_live[1];
+        held |= s_port_buttons[1];
+        st->connected = s_port_live[1] || xi;
     }
     st->buttons = (uint16_t)~held;
-    st->lx = st->ly = st->rx = st->ry = 128;
 }

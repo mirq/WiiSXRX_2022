@@ -24,6 +24,7 @@ static const struct WsxVar { UBYTE group; const char *name, *def, *desc; } vars[
     { 0, "WSX_CLOCK", "tb", "sys: time with GetSysTimePPC instead of the PowerPC time base." },
     { 1, "WSX_AHI_MIXRATE", "44100", "AHI mixing rate in Hz. 22050 halves the 68k's sound work. Same as the launcher's Sound setting." },
     { 1, "WSX_JOYPORTS", "0", "1: read the joystick ports (joystick or CD32 pad) once a frame. Off by default: each read is a ~5 ms trip to the 68k. The keyboard always works." },
+    { 1, "WSX_XINPUT", "1", "0: ignore USB XInput pads (xinput.class from Aminet driver/input/XInputClassic). On: USB pads 1 and 2 are PSX pads 1 and 2, read from memory with no 68k trip." },
     { 1, "WSX_VLC", "1", "Movie (MDEC) bitstream decoder: 1 = in C (fast), 0 = the game's own code on the dynarec, 2 = both, counting differences in the log (diagnosis)." },
     { 2, "WSX_NOIDLE", "0", "1: never skip the game's idle loops. Slower; try it (and WSX_NOGATE) first when a game hangs or acts differently on one path." },
     { 2, "WSX_NOGATE", "0", "1: switch off the event gate (the dynarec checks for events after every block). Slower; for games that act strangely." },
@@ -106,4 +107,4 @@ static const struct WsxVar { UBYTE group; const char *name, *def, *desc; } vars[
     { 8, "MGLPPC_NOTCLFAST", "0", "1: no fast TCL draw path." },
     { 8, "MGLPPC_NOTCL7", "0", "1: no 7-dword TCL path." },
 };
-#define NVARS 93
+#define NVARS 94

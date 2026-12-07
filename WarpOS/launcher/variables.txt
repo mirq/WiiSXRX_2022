@@ -18,6 +18,7 @@ Display | WSX_CLOCK | tb | sys: time with GetSysTimePPC instead of the PowerPC t
 
 Sound/Pads | WSX_AHI_MIXRATE | 44100 | AHI mixing rate in Hz. 22050 halves the 68k's sound work. Same as the launcher's Sound setting.
 Sound/Pads | WSX_JOYPORTS | 0 | 1: read the joystick ports (joystick or CD32 pad) once a frame. Off by default: each read is a ~5 ms trip to the 68k. The keyboard always works.
+Sound/Pads | WSX_XINPUT | 1 | 0: ignore USB XInput pads (xinput.class from Aminet driver/input/XInputClassic). On: USB pads 1 and 2 are PSX pads 1 and 2, read from memory with no 68k trip.
 Sound/Pads | WSX_VLC | 1 | Movie (MDEC) bitstream decoder: 1 = in C (fast), 0 = the game's own code on the dynarec, 2 = both, counting differences in the log (diagnosis).
 
 CPU speed | WSX_NOIDLE | 0 | 1: never skip the game's idle loops. Slower; try it (and WSX_NOGATE) first when a game hangs or acts differently on one path.
