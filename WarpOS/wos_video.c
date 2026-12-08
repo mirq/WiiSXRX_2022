@@ -489,6 +489,7 @@ void wos_video_swap(void)
 /* busy time a frame (from the end of the last wait to this limit call),
  * by ms: <14, 14, 15, 16, 16.7, 17, 18, 19, 20-24, >=25 */
 static uint32_t s_busy_hist[10], s_busy_max;
+static uint32_t s_spk_n, s_spk_us, s_spk_cd, s_spk_stage[WOS_PROF_N]; /* [spikes] */
 static uint64_t s_busy_from;
 
 void wos_video_limit(float hz)
@@ -509,11 +510,26 @@ void wos_video_limit(float hz)
         {   /* a slow frame: where its time went (time-base ticks -> us) */
             static uint32_t prev[WOS_PROF_N], fl_prev, flus_prev;
             static int spikes = 40;
+            int i;
             extern uint32_t wos_log_flushes, wos_log_flush_us;
             uint32_t per = wos_tb_hz() / 1000000u;
+            if (b >= 25000) {   /* every slow frame into the window's [spikes] line */
+                extern int wos_cda_busy(void);
+                extern uint32_t wos_cda_helper_reads;
+                static uint32_t reads_prev;
+                s_spk_n++;
+                s_spk_us += b;
+                s_spk_cd += wos_cda_busy() || wos_cda_helper_reads != reads_prev;
+                for (i = 0; i < WOS_PROF_N; i++) {
+                    uint32_t d = (wos_prof_ticks[i] - prev[i]) / per;
+                    if (d <= b)         /* not across the [prof] counters' reset */
+                        s_spk_stage[i] += d;
+                }
+                reads_prev = wos_cda_helper_reads;
+            }
             if (b >= 25000 && spikes > 0 && s_stat_presents_total > 200) {
                 char line[400];
-                int i, len;
+                int len;
                 spikes--;
                 len = snprintf(line, sizeof line, "[spike] present %u: %lu us; log flushes %lu (%lu us); stages us:",
                                s_stat_presents_total, (unsigned long)b,
@@ -864,6 +880,17 @@ wos_log("[prof] upload us a frame by kind: new %lu, whole %lu, cache %lu, deferr
             (unsigned long)s_busy_hist[3], (unsigned long)s_busy_hist[4], (unsigned long)s_busy_hist[5],
             (unsigned long)s_busy_hist[6], (unsigned long)s_busy_hist[7], (unsigned long)s_busy_hist[8],
             (unsigned long)s_busy_hist[9], (unsigned long)s_busy_max);
+    if (s_spk_n) {     /* the window's frames of 25 ms+: where their time went */
+        char line[400];
+        int i, len = snprintf(line, sizeof line, "[spikes] %lu frames of 25 ms+ (%lu ms, %lu with a CD read); stage ms:",
+                              (unsigned long)s_spk_n, (unsigned long)(s_spk_us / 1000), (unsigned long)s_spk_cd);
+        for (i = 0; i < WOS_PROF_N && len < (int)sizeof line - 16; i++)
+            if (s_spk_stage[i] >= 1000)
+                len += snprintf(line + len, sizeof line - len, " %d:%lu", i, (unsigned long)(s_spk_stage[i] / 1000));
+        wos_log("%s", line);
+        s_spk_n = s_spk_us = s_spk_cd = 0;
+        memset(s_spk_stage, 0, sizeof s_spk_stage);
+    }
     memset(s_busy_hist, 0, sizeof s_busy_hist);
     s_busy_max = 0;
     s_stat_frames = s_stat_presents = s_stat_late = 0;

@@ -87,6 +87,8 @@ static volatile uint32_t *s_hc;     /* the control block (PPC memory, as the pac
 static void *s_hcode, *s_hstack;    /* the code and its stack (the Amiga's own memory) */
 static uint32_t s_hseq;
 static int s_helper;
+static int s_pause;                 /* H_PAUSE as last written */
+void wos_cda_pause(int on);
 uint32_t wos_cda_helper_reads;
 
 static uint32_t hc_get(int i)
@@ -182,6 +184,7 @@ static int helper_start(void)
         return 0;
     }
     s_hseq = 0;
+    s_pause = 0;
     wos_log("[cd] image read by the 68k reader (no PPC->68k call a read), %lu bytes a Read",
             (unsigned long)s_hc[H_CHUNK]);
     return 1;
@@ -223,9 +226,12 @@ static LONG reply(void)
 {
     uint32_t t0 = wos_tb_lo(), t1, t2;
     if (s_helper) {
+        int paused = s_pause;
+        wos_cda_pause(0);               /* the PPC waits for this read: full speed */
         while (!arrived())
             wos_wait_until_us(wos_now_us() + 200);
         wos_cda_t_wait += wos_tb_lo() - t0;
+        wos_cda_pause(paused);
         return (LONG)hc_get(H_RES);
     }
     /* answered already (dp_Res1 set): GetMsg takes it without a WaitPort,
@@ -373,11 +379,15 @@ int wos_cda_ok(void)
 
 /* While the PPC waits in a texture upload for MiniGL's host, the 68k
  * reader sleeps between pieces of a read: the host polls at priority -1
- * and gets no 68k time while a read runs (uploads took 40-60 ms). */
+ * and gets no 68k time while a read runs (uploads took 40-60 ms). Paused
+ * for the PPC's whole drawing time (GPU DMA, present) or whole busy frame
+ * instead, the reads fell behind: more slow frames, fights 59.5 / 55 fps. */
 void wos_cda_pause(int on)
 {
-    if (s_helper)
+    if (s_helper && s_pause != on) {
+        s_pause = on;
         hc_put(H_PAUSE, (uint32_t)on);
+    }
 }
 
 int wos_cda_busy(void)                  /* the 68k still reading */
