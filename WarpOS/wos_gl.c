@@ -1029,12 +1029,16 @@ static int atlas_take(WosTex *t)
                        0, 256 * 4);
     }
     memset(s_conv_semi, 0, 256 * 256 * 4);
+    /* A cell's clear is 3 x 256 KB across the Zorro bus (~3.7 ms each, the
+     * biggest single uploads of a Tekken 3 fight). Leaving the main and
+     * semi clears to the deferred copies did not help: blended draws
+     * sample a new cell soon and the 256 x 256 boxes went up anyway. */
     glBindTexture(GL_TEXTURE_2D, s_atlas.main);
-    WOS_UPB(4, (256) * (256)); glTexSubImage2D(GL_TEXTURE_2D, 0, CELL_X(t->cell), CELL_Y(t->cell), 256, 256, MGL_UBYTE_BGRA, GL_UNSIGNED_BYTE, s_conv_semi);
+    WOS_UPB(4, (256) * (256)); WOS_PROFUP( glTexSubImage2D(GL_TEXTURE_2D, 0, CELL_X(t->cell), CELL_Y(t->cell), 256, 256, MGL_UBYTE_BGRA, GL_UNSIGNED_BYTE, s_conv_semi));
     glBindTexture(GL_TEXTURE_2D, s_atlas.semi);
-    WOS_UPB(4, (256) * (256)); glTexSubImage2D(GL_TEXTURE_2D, 0, CELL_X(t->cell), CELL_Y(t->cell), 256, 256, MGL_UBYTE_BGRA, GL_UNSIGNED_BYTE, s_conv_semi);
+    WOS_UPB(4, (256) * (256)); WOS_PROFUP( glTexSubImage2D(GL_TEXTURE_2D, 0, CELL_X(t->cell), CELL_Y(t->cell), 256, 256, MGL_UBYTE_BGRA, GL_UNSIGNED_BYTE, s_conv_semi));
     glBindTexture(GL_TEXTURE_2D, s_atlas.one);
-    WOS_UPB(4, (256) * (256)); glTexSubImage2D(GL_TEXTURE_2D, 0, CELL_X(t->cell), CELL_Y(t->cell), 256, 256, MGL_UBYTE_BGRA, GL_UNSIGNED_BYTE, s_conv_semi);
+    WOS_UPB(4, (256) * (256)); WOS_PROFUP( glTexSubImage2D(GL_TEXTURE_2D, 0, CELL_X(t->cell), CELL_Y(t->cell), 256, 256, MGL_UBYTE_BGRA, GL_UNSIGNED_BYTE, s_conv_semi));
     return 1;
 }
 
