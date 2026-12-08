@@ -243,6 +243,14 @@ as well. This is how `minigl_ppc.dll` was deployed.
   when the packet's `dp_Res1` shows it answered (`[prof] cd image` lines).
   Never cache-flush/invalidate an exec MsgPort (a reply port's list) from
   the PPC: it hung the machine.
+- USB pad reports cost the 68k (2026-12-08): each xinput.class report goes
+  through Poseidon/PrometheusUSB on the 68k, and that time starves MiniGL's
+  host. A moving stick sent ~135 a second: Tekken 3 fight 59.71 -> 56.41
+  fps (MiniGL state/glEnd doubled), even with `WSX_XINPUT 0`. The class in
+  `WarpOS/xinput/` (rate cap: one vblank between reports) gave 59.67.
+  xinput.class must be registered with Poseidon (Trident, saved; or
+  `C:AddUSBClasses` after each boot) and the receiver replugged after
+  that, or the pad stays `state=waiting packets=0` (`XInputControl STATUS`).
 - Texture upload spikes during CD reads (2026-12-08): MiniGL's host
   (68k, pri -1) polls, and gets no 68k time while a disc image read runs
   (PIO), so uploads waiting for it to retire GPU work took 40-60 ms

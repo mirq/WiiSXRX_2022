@@ -1,0 +1,29 @@
+--- a/source/xinput.c
++++ b/source/xinput.c
+@@ -133,6 +133,17 @@
+  return timed(c,c->out,c->outmp,400,TRUE,&pending);
+ }
+ static BOOL fatal(LONG e) { return e==LOCAL_STOP || e==LOCAL_TIMEOUT || e==1 || e==6 || e==3; }
++/* WiiStation build: each report costs this A4000's 68k far more in the USB
++ * stack below us than here, and stick motion makes ~135 a second; that 68k
++ * time starved MiniGL's host (Tekken 3 59.7 -> 56.4 fps). The pipe stays
++ * unarmed one vblank after a report: at most ~50 a second, the newest state
++ * still read (the pad reports its current state on the next poll). */
++static void settle(struct Ctx *c) {
++ if(c->stop)return;
++ c->timer->tr_node.io_Command=TR_ADDREQUEST;
++ c->timer->tr_time.tv_secs=0;c->timer->tr_time.tv_micro=15000;
++ DoIO((struct IORequest *)c->timer);
++}
+ static void arm(struct Ctx *c) { if(!c->stop) { psend(c->ps,c->in,c->ibuf,c->size);c->pending=TRUE; } }
+ static void capture(struct Ctx *c,ULONG n) {
+  struct XIReport r; struct XISlot *s=&shared.slots[c->slot]; BOOL valid;
+@@ -224,7 +235,7 @@
+    e=pwait(c->ps,c->in);c->pending=FALSE;
+   }
+   if(c->stop)break;
+-  if(e==0||e==RUNT) { soft=0;capture(c,pactual(c->ps,c->in));arm(c);continue; }
++  if(e==0||e==RUNT) { soft=0;capture(c,pactual(c->ps,c->in));settle(c);arm(c);continue; }
+   if(e==STALL) {
+    stage(c,XI_WAITING,e);event(c->slot,EV_STALL,e,c->inaddr,recovered);
+    if(!recovered) { recovered=TRUE;if(recover(c)) {arm(c);continue;} }
