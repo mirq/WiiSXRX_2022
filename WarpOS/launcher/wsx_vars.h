@@ -99,7 +99,8 @@ static const struct WsxVar { UBYTE group; const char *name, *def, *desc; } vars[
     { 8, "MGLPPC_CPEMIT", "1", "1: the PPC builds the GPU command stream. Needed for the blending and colour-scale extensions: keep 1." },
     { 8, "MGLPPC_CPPRESENT", "1", "1: the back buffer keeps its pixels after a present (some games draw over the last frame): keep 1." },
     { 8, "MGLPPC_NOALTIVEC", "1", "0: let MiniGL use AltiVec." },
-    { 8, "MGLPPC_HOSTPRI", "-1", "Priority of the 68k host process. Keep -1: at 1 it starved the system and the machine needed a reset." },
+    { 8, "MGLPPC_HOSTPRI", "12", "Priority of the 68k host process. 12 (above the disk driver) while it naps (MGLPPC_HOSTNAP); a spinning host must stay at -1: at 1 it starved the system." },
+    { 8, "MGLPPC_HOSTNAP", "1000", "Microseconds the 68k host sleeps when idle instead of spinning (0: spin, the old host's way). Lets it feed the GPU during disk reads: Tekken 3 fights 55.7 -> 59.8 fps." },
     { 8, "MGLPPC_HOST", "-", "Path of minigl_ppc_host when it is not in PROGDIR: or LIBS:." },
     { 8, "MGLPPC_NOHOSTSTART", "0", "1: MiniGL does not start minigl_ppc_host itself (start it by hand first)." },
     { 8, "MGLPPC_NOSTATEMEMO", "0", "1: no state memo; every state change emits the full register set (Silent Hill 54 -> 52 fps)." },
@@ -111,4 +112,4 @@ static const struct WsxVar { UBYTE group; const char *name, *def, *desc; } vars[
     { 8, "MGLPPC_NOTCLFAST", "0", "1: no fast TCL draw path." },
     { 8, "MGLPPC_NOTCL7", "0", "1: no 7-dword TCL path." },
 };
-#define NVARS 98
+#define NVARS 99

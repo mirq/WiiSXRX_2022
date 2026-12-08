@@ -243,6 +243,21 @@ as well. This is how `minigl_ppc.dll` was deployed.
   when the packet's `dp_Res1` shows it answered (`[prof] cd image` lines).
   Never cache-flush/invalidate an exec MsgPort (a reply port's list) from
   the PPC: it hung the machine.
+- MiniGL's 68k host naps (2026-12-08, MiniGL branch `wiistation-host-nap`,
+  host built from be2baf3 + the nap, installed as `minigl_ppc_host`; the
+  previous one is `minigl_ppc_host.old`): `MGLPPC_HOSTNAP` us (WiiStation
+  sets 1000) on timer.device's UNIT_MICROHZ instead of spinning, which lets
+  it run at `MGLPPC_HOSTPRI` 12, above the disk driver. At -1 a CD image
+  read (the 68k copies the data, 25-125 ms) starved it: MiniGL's glEnd,
+  state and upload calls waited. Tekken 3 fights played: 55.7 -> 59.8 fps,
+  frames of 25 ms+ 27.8 -> 8.6 per 300. The old host rejects a priority
+  above 2 and exits: ship the two together. What did not help (CD side):
+  pausing the 68k reader between pieces for the whole frame or the drawing
+  (reads fell behind), 1-2 ms timer sleeps between pieces, a 32 MB sector
+  cache in PPC memory (music loops are longer: 21 of 590 reads hit; only
+  ~12 MB of PPC memory was left).
+  The frames still slow are texture selection/upload when new textures
+  enter GlesGpu's cache (~15 + 10 ms in such a frame).
 - "68K received an illegal command packet" (powerpc.library requester,
   2026-12-08, a Tekken 3 session from the launcher; the machine then hung):
   the MiniGL DLL's 68k process ran on a 10000-byte stack in PPC memory

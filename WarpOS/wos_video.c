@@ -209,8 +209,23 @@ void wos_mgl_settings(void)
     DeleteVar((CONST_STRPTR)"MINIGL_CTILE", GVF_GLOBAL_ONLY);   /* a tiled target reads back scrambled */
     env_default("MGLPPC_NOALTIVEC", "1");
     env_default("MGLPPC_CPEMIT", "1");
-    env_default("MGLPPC_HOSTPRI", "-1");
     env_default("MGLPPC_CPPRESENT", "1");
+    /* The host sleeps 1 ms on timer.device when idle (MGLPPC_HOSTNAP, our
+     * minigl_ppc_host from MiniGL branch wiistation-host-nap) instead of
+     * spinning, so it can run above the disk driver: at -1 a CD image read
+     * (the 68k copies the data) kept it from feeding the GPU. Tekken 3
+     * fights played: 55.7 -> 59.8 fps, frames of 25 ms+ 27.8 -> 8.6 in 300.
+     * -1 was this setting's old default: taken as unset. A spinning host
+     * (MGLPPC_HOSTNAP 0) stays at -1; at 1 it starved the machine. */
+    env_default("MGLPPC_HOSTNAP", "1000");
+    {
+        char nap[8], pri[8];
+        int napping = GetVar((CONST_STRPTR)"MGLPPC_HOSTNAP", (STRPTR)nap, sizeof(nap), GVF_GLOBAL_ONLY) > 0 &&
+                      atoi(nap) > 0;
+        LONG n = GetVar((CONST_STRPTR)"MGLPPC_HOSTPRI", (STRPTR)pri, sizeof(pri), GVF_GLOBAL_ONLY);
+        if (n < 0 || (napping && !strcmp(pri, "-1")))
+            SetVar((CONST_STRPTR)"MGLPPC_HOSTPRI", (CONST_STRPTR)(napping ? "12" : "-1"), -1, GVF_GLOBAL_ONLY);
+    }
 }
 
 int wos_video_open(void)
