@@ -243,6 +243,16 @@ as well. This is how `minigl_ppc.dll` was deployed.
   when the packet's `dp_Res1` shows it answered (`[prof] cd image` lines).
   Never cache-flush/invalidate an exec MsgPort (a reply port's list) from
   the PPC: it hung the machine.
+- Texture uploads (2026-12-08): MiniGL's profile DLL keeps only the slow
+  glTexSubImage2D calls (T:ppc_lm.txt, per phase plus the pool's flush,
+  wait, copy and drain). In a Tekken 3 fight they are pool copies of whole
+  256 x 256 cells (256 KB at ~42 ns a dword over Zorro): cell clears
+  (3 planes) and merged deferred boxes. The atlas's main/semi planes are
+  now packed ARGB1555 (MiniGL `GL_MGL_texture_packed_1555`, `WSX_ATLAS16`,
+  converted from s_atl_copy at upload, rectangles widened to even columns):
+  slow frames' upload time -20..50 %, their number about the same. The one
+  plane needs alpha 0/128/255 and stays BGRA. One grab pixel differs (the
+  widened neighbour texel). Deferring the main/semi clears did not help.
 - MiniGL's 68k host naps (2026-12-08, MiniGL branch `wiistation-host-nap`,
   host built from be2baf3 + the nap, installed as `minigl_ppc_host`; the
   previous one is `minigl_ppc_host.old`): `MGLPPC_HOSTNAP` us (WiiStation

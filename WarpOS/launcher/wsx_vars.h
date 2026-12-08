@@ -50,6 +50,7 @@ static const struct WsxVar { UBYTE group; const char *name, *def, *desc; } vars[
     { 4, "WSX_SOFTFILL", "1", "0: full-screen clears are not copied into GlesGpu's own VRAM copy." },
     { 4, "WSX_UNSYNC", "1", "0: texture cache uploads wait for the GPU to finish first." },
     { 4, "WSX_GLDEFER", "1", "0: texture atlas planes are uploaded at once instead of deferred and merged." },
+    { 4, "WSX_ATLAS16", "1", "0: the atlas's main and semi planes as 32-bit BGRA instead of packed 16-bit ARGB1555 (needs MiniGL with GL_MGL_texture_packed_1555; half the bus traffic of those uploads)." },
     { 4, "WSX_DEFERMERGE", "1", "0: each deferred upload rectangle goes up on its own (one MiniGL call each, ~65 us) instead of merged." },
     { 4, "WSX_DEFERSLACK", "512", "Extra texels a merged upload rectangle may take in to join two rectangles." },
     { 4, "WSX_ONEPASS", "1", "0: PSX blend mode 1 draws in two passes instead of one (alpha scale)." },
@@ -112,4 +113,4 @@ static const struct WsxVar { UBYTE group; const char *name, *def, *desc; } vars[
     { 8, "MGLPPC_NOTCLFAST", "0", "1: no fast TCL draw path." },
     { 8, "MGLPPC_NOTCL7", "0", "1: no 7-dword TCL path." },
 };
-#define NVARS 99
+#define NVARS 100

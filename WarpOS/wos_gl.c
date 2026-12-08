@@ -157,6 +157,16 @@ static int    s_cur;                    /* the bound (opengx) texture */
 static int    s_texture_enabled;
 static int    s_has_ascale;             /* GL_MGL_texture_env_alpha_scale in use */
 static int    s_has_unsync;             /* GL_MGL_unsync_subimage */
+/* The atlas's main and semi planes as packed ARGB1555 (MiniGL
+ * GL_MGL_texture_packed_1555): BGRA containers of half the width, two
+ * texels a 32-bit one. Their texels are 15-bit with alpha 0 or 255, so
+ * nothing is lost, and every byte of them crosses the Zorro bus once
+ * instead of twice (Tekken 3 fights: whole 256 x 256 boxes and cell clears
+ * of 256 KB a plane, ~3.7 ms each, were the slowest uploads). The one
+ * plane has alpha 128 too and stays BGRA. Needs the deferred copies
+ * (s_atl_copy), from which every upload is converted. SetEnv WSX_ATLAS16 0:
+ * BGRA planes. */
+static int    s_pack16;
 static int    s_blend_enabled;
 static int    s_abr;                    /* glSetGlobalTextABR */
 static int    s_rgb24;
@@ -836,6 +846,27 @@ void wosgl_gl_touched(void);
 
 /* The waiting rectangles of plane k inside atlas cell `cell` (0: all) go up;
  * the others stay: a draw samples only its own texture's cell. */
+/* A rectangle of main (k 0) or semi (k 1) from its copy into the packed
+ * plane: widened to even columns (a container texel holds two), each
+ * texel little-endian ARGB1555. */
+static void put16(int k, int x, int y, int w, int h)
+{
+    int x0 = x & ~1, x1 = (x + w + 1) & ~1, i, j;
+    unsigned char *d = s_defer_buf;
+    for (j = 0; j < h; j++) {
+        const GLubyte *p = s_atl_copy[k] + ((size_t)(y + j) * s_atlas_w + x0) * 4;
+        for (i = x0; i < x1; i++, p += 4, d += 2) {
+            unsigned v = (p[3] >= 128 ? 0x8000u : 0) | ((unsigned)(p[2] >> 3) << 10) |
+                         ((unsigned)(p[1] >> 3) << 5) | (p[0] >> 3);
+            d[0] = (unsigned char)v;
+            d[1] = (unsigned char)(v >> 8);
+        }
+    }
+    glBindTexture(GL_TEXTURE_2D, k ? s_atlas.semi : s_atlas.main);
+    WOS_UPB(3, (x1 - x0) * h); WOS_PROFUP( glTexSubImage2D(GL_TEXTURE_2D, 0, x0 / 2, y, (x1 - x0) / 2, h,
+                    MGL_UBYTE_BGRA, GL_UNSIGNED_BYTE, s_defer_buf));
+}
+
 static void atlas_flush_cell(int k, int cell)
 {
     int i, j, y, any = 0;
@@ -890,14 +921,18 @@ static void atlas_flush_cell(int k, int cell)
                 }
             }
             if (have) {
-                for (y = 0; y < m.h; y++)
-                    memcpy(s_defer_buf + (size_t)y * m.w * 4,
-                           s_atl_copy[k] + ((size_t)(m.y + y) * s_atlas_w + m.x) * 4,
-                           (size_t)m.w * 4);
                 if (s_has_unsync && m.after)
                     glPixelStorei(MGL_UNPACK_UNSYNC_AFTER, (GLint)m.after);
-                WOS_UPB(3, (m.w) * (m.h)); WOS_PROFUP( glTexSubImage2D(GL_TEXTURE_2D, 0, m.x, m.y, m.w, m.h,
-                                MGL_UBYTE_BGRA, GL_UNSIGNED_BYTE, s_defer_buf));
+                if (s_pack16)
+                    put16(k, m.x, m.y, m.w, m.h);
+                else {
+                    for (y = 0; y < m.h; y++)
+                        memcpy(s_defer_buf + (size_t)y * m.w * 4,
+                               s_atl_copy[k] + ((size_t)(m.y + y) * s_atlas_w + m.x) * 4,
+                               (size_t)m.w * 4);
+                    WOS_UPB(3, (m.w) * (m.h)); WOS_PROFUP( glTexSubImage2D(GL_TEXTURE_2D, 0, m.x, m.y, m.w, m.h,
+                                    MGL_UBYTE_BGRA, GL_UNSIGNED_BYTE, s_defer_buf));
+                }
                 if (s_has_unsync && m.after)
                     glPixelStorei(MGL_UNPACK_UNSYNC_AFTER, 0);
                 have = 0;
@@ -964,8 +999,18 @@ static int atlas_take(WosTex *t)
     if (s_atlas.state == 0) {
         s_atlas.state = wos_env_int("WSX_ATLAS", 1) ? 1 : -1;
         if (s_atlas.state > 0) {
-            s_atlas.main = make_plane(s_atlas_w, ATLAS_H, GL_CLAMP, GL_CLAMP, NULL);
-            s_atlas.semi = make_plane(s_atlas_w, ATLAS_H, GL_CLAMP, GL_CLAMP, NULL);
+            s_pack16 = defer_on() && has_ext("GL_MGL_texture_packed_1555") &&
+                       wos_env_int("WSX_ATLAS16", 1);
+            s_atlas.main = make_plane(s_pack16 ? s_atlas_w / 2 : s_atlas_w, ATLAS_H, GL_CLAMP, GL_CLAMP, NULL);
+            s_atlas.semi = make_plane(s_pack16 ? s_atlas_w / 2 : s_atlas_w, ATLAS_H, GL_CLAMP, GL_CLAMP, NULL);
+            if (s_pack16 && s_atlas.main && s_atlas.semi) {
+                glBindTexture(GL_TEXTURE_2D, s_atlas.main);
+                glTexParameteri(GL_TEXTURE_2D, MGL_TEXTURE_PACKED_1555, GL_TRUE);
+                glBindTexture(GL_TEXTURE_2D, s_atlas.semi);
+                glTexParameteri(GL_TEXTURE_2D, MGL_TEXTURE_PACKED_1555, GL_TRUE);
+                wosgl_state_lost();     /* the binding moved */
+            }
+            wos_log("[gl] atlas main/semi planes %s", s_pack16 ? "packed ARGB1555" : "BGRA");
             s_atlas.one = make_plane(s_atlas_w, ATLAS_H, GL_CLAMP, GL_CLAMP, NULL);
             if (!s_atlas.main || !s_atlas.semi || !s_atlas.one)
                 s_atlas.state = -1;
@@ -1033,10 +1078,13 @@ static int atlas_take(WosTex *t)
      * biggest single uploads of a Tekken 3 fight). Leaving the main and
      * semi clears to the deferred copies did not help: blended draws
      * sample a new cell soon and the 256 x 256 boxes went up anyway. */
-    glBindTexture(GL_TEXTURE_2D, s_atlas.main);
-    WOS_UPB(4, (256) * (256)); WOS_PROFUP( glTexSubImage2D(GL_TEXTURE_2D, 0, CELL_X(t->cell), CELL_Y(t->cell), 256, 256, MGL_UBYTE_BGRA, GL_UNSIGNED_BYTE, s_conv_semi));
-    glBindTexture(GL_TEXTURE_2D, s_atlas.semi);
-    WOS_UPB(4, (256) * (256)); WOS_PROFUP( glTexSubImage2D(GL_TEXTURE_2D, 0, CELL_X(t->cell), CELL_Y(t->cell), 256, 256, MGL_UBYTE_BGRA, GL_UNSIGNED_BYTE, s_conv_semi));
+    {   /* packed: 128 container texels a row hold the cell's 256 */
+        int cw = s_pack16 ? 128 : 256, cx = s_pack16 ? CELL_X(t->cell) / 2 : CELL_X(t->cell);
+        glBindTexture(GL_TEXTURE_2D, s_atlas.main);
+        WOS_UPB(4, (cw) * (256)); WOS_PROFUP( glTexSubImage2D(GL_TEXTURE_2D, 0, cx, CELL_Y(t->cell), cw, 256, MGL_UBYTE_BGRA, GL_UNSIGNED_BYTE, s_conv_semi));
+        glBindTexture(GL_TEXTURE_2D, s_atlas.semi);
+        WOS_UPB(4, (cw) * (256)); WOS_PROFUP( glTexSubImage2D(GL_TEXTURE_2D, 0, cx, CELL_Y(t->cell), cw, 256, MGL_UBYTE_BGRA, GL_UNSIGNED_BYTE, s_conv_semi));
+    }
     glBindTexture(GL_TEXTURE_2D, s_atlas.one);
     WOS_UPB(4, (256) * (256)); WOS_PROFUP( glTexSubImage2D(GL_TEXTURE_2D, 0, CELL_X(t->cell), CELL_Y(t->cell), 256, 256, MGL_UBYTE_BGRA, GL_UNSIGNED_BYTE, s_conv_semi));
     return 1;
