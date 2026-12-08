@@ -42,7 +42,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-static const char version[] = "$VER: WiiStationGUI 0.1 (05.11.2026)";
+static const char version[] = "$VER: WiiStationGUI 0.2 (08.12.2026)";
 
 struct Library *GadToolsBase;
 struct Library *AslBase;
@@ -71,6 +71,7 @@ static struct {
     LONG dither;    /* 0 off, 1 default, 2 always */
     LONG interp;    /* 0 simple, 1 gaussian */
     LONG limit, bilinear, bootbios, ntsc, fps, window, mc1, mc2, vsync;
+    LONG width, height;     /* the screen WiiStation opens (WSX_WIDTH/HEIGHT) */
     char recent[MAX_RECENT][PATHLEN];
     int  nrecent;
     char vals[NVARS][VALLEN];    /* Variables window: "" = not set */
@@ -82,6 +83,8 @@ static void defaults(void)
     strcpy(S.biosfile, "SCPH1001.BIN");
     S.dither = 1;
     S.limit = S.bilinear = S.mc1 = S.mc2 = 1;
+    S.width = 640;
+    S.height = 480;
 }
 
 static char *trim(char *s)
@@ -136,6 +139,8 @@ static void load_prefs(void)
         else if (!stricmp(k, "VSync"))    S.vsync = n != 0;
         else if (!stricmp(k, "Memcard1")) S.mc1 = n != 0;
         else if (!stricmp(k, "Memcard2")) S.mc2 = n != 0;
+        else if (!stricmp(k, "Width") && n >= 320 && n <= 4096)  S.width = n;
+        else if (!stricmp(k, "Height") && n >= 200 && n <= 4096) S.height = n;
         else if (!stricmp(k, "Var")) {
             char *e = strchr(v, '=');
             int i;
@@ -166,6 +171,7 @@ static BOOL save_prefs(void)
     FPrintf(f, "Limit=%ld\nBilinear=%ld\nBootBios=%ld\nNTSC=%ld\nFPS=%ld\nWindow=%ld\nVSync=%ld\n",
             S.limit, S.bilinear, S.bootbios, S.ntsc, S.fps, S.window, S.vsync);
     FPrintf(f, "Memcard1=%ld\nMemcard2=%ld\n", S.mc1, S.mc2);
+    FPrintf(f, "Width=%ld\nHeight=%ld\n", S.width, S.height);
     for (i = 0; i < NVARS; i++)
         if (S.vals[i][0])
             FPrintf(f, "Var=%s=%s\n", (LONG)vars[i].name, (LONG)S.vals[i]);
@@ -195,7 +201,7 @@ static void add_recent(const char *path)
 
 enum {
     G_IMAGE, G_PICK, G_RECENT, G_FORGET,
-    G_CORE, G_GPU, G_PAD, G_BIOS, G_BIOSFILE, G_SOUND, G_DITHER, G_INTERP,
+    G_CORE, G_GPU, G_PAD, G_BIOS, G_BIOSFILE, G_SOUND, G_DITHER, G_INTERP, G_RES, G_MODE,
     G_LIMIT, G_BILINEAR, G_BOOTBIOS, G_NTSC, G_FPS, G_WINDOW, G_VSYNC, G_MC1, G_MC2,
     G_EXTRA, G_VARS, G_START, G_SAVE, G_QUIT, G_COUNT
 };
@@ -323,16 +329,22 @@ static WORD textw(struct RastPort *rp, const char *s)
     return TextLength(rp, (STRPTR)s, strlen(s));
 }
 
+static char res_buf[32];
+static void res_text(void)
+{
+    sprintf(res_buf, "%ld x %ld", (long)S.width, (long)S.height);
+}
+
 static BOOL open_window(void)
 {
     struct NewGadget ng;
     struct Gadget *g;
     struct RastPort rp;
     struct TextFont *font;
-    WORD fh, row, lw, x0, y, w, colw, bw, i, cw, ih;
+    WORD fh, row, lw, x0, y, w, colw, bw, i, cw, ih, mw;
     static const char *labels[] = {
         "CPU", "Renderer", "Pads", "BIOS", "BIOS file", "Sound",
-        "Dithering", "Sound filter", "Extra ENV:", NULL
+        "Dithering", "Sound filter", "Resolution", "Extra ENV:", NULL
     };
     static const char *checks[] = {
         "Frame limiter", "Bilinear filter", "Boot through BIOS", "Force NTSC",
@@ -372,6 +384,7 @@ static BOOL open_window(void)
     if (w < 72 * textw(&rp, "n"))
         w = 72 * textw(&rp, "n");
     bw = textw(&rp, "Save settings") + 24;
+    mw = textw(&rp, "Mode...") + 24;
     if (font)
         CloseFont(font);
 
@@ -437,6 +450,7 @@ static BOOL open_window(void)
             { G_SOUND,  "Sound",        sound_labels,  &S.sound },
             { G_INTERP, "Sound filter", interp_labels, &S.interp },
             { G_DITHER, "Dithering",    dither_labels, &S.dither },
+            { G_RES, NULL, NULL, NULL },                /* Resolution text + Mode... */
         };
         for (i = 0; i < (WORD)(sizeof(cy) / sizeof(cy[0])); i++) {
             ng.ng_LeftEdge = x0 + lw;
@@ -444,7 +458,20 @@ static BOOL open_window(void)
             ng.ng_Width = cyw;
             ng.ng_Height = row;
             ng.ng_Flags = PLACETEXT_LEFT;
-            if (!cy[i].label) {
+            if (cy[i].id == G_RES) {
+                ng.ng_Width = cyw - mw - 6;
+                ng.ng_GadgetText = "Resolution";
+                ng.ng_GadgetID = G_RES;
+                res_text();
+                g = gad[G_RES] = CreateGadget(TEXT_KIND, g, &ng, GTTX_Text, (ULONG)res_buf,
+                                              GTTX_Border, TRUE, TAG_DONE);
+                ng.ng_LeftEdge += ng.ng_Width + 6;
+                ng.ng_Width = mw;
+                ng.ng_GadgetText = "_Mode...";
+                ng.ng_GadgetID = G_MODE;
+                ng.ng_Flags = PLACETEXT_IN;
+                g = gad[G_MODE] = CreateGadget(BUTTON_KIND, g, &ng, GT_Underscore, '_', TAG_DONE);
+            } else if (!cy[i].label) {
                 ng.ng_GadgetText = "BIOS file";
                 ng.ng_GadgetID = G_BIOSFILE;
                 g = gad[G_BIOSFILE] = CreateGadget(STRING_KIND, g, &ng,
@@ -468,7 +495,7 @@ static BOOL open_window(void)
         check_vals[8] = &S.mc2;
         for (i = 0; i < 9; i++) {
             ng.ng_LeftEdge = x0 + w - colw + 8;
-            ng.ng_TopEdge = ys + i * (row + 3) * 8 / 9;
+            ng.ng_TopEdge = ys + i * (row + 3);
             ng.ng_Width = 26;
             ng.ng_Height = fh + 3;
             ng.ng_GadgetText = (UBYTE *)checks[i];
@@ -630,6 +657,36 @@ static void pick_image(void)
     FreeAslRequest(fr);
 }
 
+/* The screen size, from the modes the system has: WiiStation opens its
+ * MiniGL screen at that size (WSX_WIDTH/WSX_HEIGHT); 15 bits and more only,
+ * the Radeon's modes and not the chipset's. */
+static void pick_mode(void)
+{
+    struct ScreenModeRequester *sm;
+
+    sm = AllocAslRequestTags(ASL_ScreenModeRequest,
+        ASLSM_Window, (ULONG)win,
+        ASLSM_SleepWindow, TRUE,
+        ASLSM_TitleText, (ULONG)"WiiStation screen resolution",
+        ASLSM_MinDepth, 15,
+        ASLSM_MinWidth, 320,
+        ASLSM_MinHeight, 200,
+        TAG_DONE);
+    if (!sm) {
+        set_status("Could not open the screen mode requester.");
+        return;
+    }
+    if (AslRequest(sm, NULL)) {
+        S.width = sm->sm_DisplayWidth;
+        S.height = sm->sm_DisplayHeight;
+        res_text();
+        GT_SetGadgetAttrs(gad[G_RES], win, NULL, GTTX_Text, (ULONG)res_buf, TAG_DONE);
+        set_status(S.width == 640 && S.height == 480 ? "640 x 480: the size WiiStation is tuned for."
+                   : "Resolution set. A few game fixes assume 640 x 480.");
+    }
+    FreeAslRequest(sm);
+}
+
 /* ---- Running WiiStation ------------------------------------------------ */
 
 /* Is name a plain ENV: variable name (letters, digits, '_')? */
@@ -754,6 +811,13 @@ static void env_before(void)
     own_var("WSX_SHOWFPS", S.fps, "1");
     own_var("WSX_VSYNC", S.vsync, "1");
     own_var("WSX_AHI_MIXRATE", S.sound == 1, "22050");
+    {
+        char v[16];
+        sprintf(v, "%ld", (long)S.width);
+        own_var("WSX_WIDTH", TRUE, v);
+        sprintf(v, "%ld", (long)S.height);
+        own_var("WSX_HEIGHT", TRUE, v);
+    }
     table_vars(TRUE);
     extra_vars(TRUE);
 }
@@ -1190,6 +1254,7 @@ int main(void)
                 case 27: case 'q': case 'Q': done = TRUE; break;
                 case 's': case 'S': case 13: run_game(); break;
                 case 'p': case 'P': pick_image(); break;
+                case 'm': case 'M': pick_mode(); break;
                 case 'r': case 'R': read_strings(); vars_window(); break;
                 case 'v': case 'V':
                     read_strings();
@@ -1203,6 +1268,7 @@ int main(void)
             case IDCMP_GADGETUP:
                 switch (g->GadgetID) {
                 case G_PICK:   pick_image(); break;
+                case G_MODE:   pick_mode(); break;
                 case G_VARS:   read_strings(); vars_window(); break;
                 case G_START:  run_game(); break;
                 case G_QUIT:   done = TRUE; break;

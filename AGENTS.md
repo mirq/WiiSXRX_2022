@@ -458,6 +458,11 @@ crash addresses with `addr2line` against `build/warpos/WiiStation.debug.elf`.
 - `WiiStation-R200` no longer sets MiniGL's variables: WiiStation's
   `wos_mgl_settings` sets them when unset (checked with ENV:MGLPPC#? deleted:
   Tekken 3 fight 58 fps, all six recreated).
+- The launcher's Resolution row (Mode..., an ASL screen mode requester,
+  15-bit modes and up) sets `WSX_WIDTH`/`WSX_HEIGHT` for every run; they
+  are no longer in the Variables window. 800 x 600 checked (Tekken 3
+  fight, correct picture, 57.7-58.8 fps). Build the launcher with
+  `make -C WarpOS/launcher CC=~/amiga/toolchains/m68k-ndk32/bin/m68k-amigaos-gcc`.
 - `tools/mkrelease.sh <ver> <dll> <host>` builds
   `build/release/WiiStation-WarpOS-<ver>.lha` (icons from `tools/mkicon`).
 - The bridge's `amiga_dos_command` runs only the first line of a

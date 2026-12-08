@@ -12,8 +12,6 @@ static const char *const var_groups[] = {
 };
 #define NGROUPS 9
 static const struct WsxVar { UBYTE group; const char *name, *def, *desc; } vars[] = {
-    { 0, "WSX_WIDTH", "640", "Display width in pixels. GlesGpu assumes 640x480 for a few game fixes: change only to test." },
-    { 0, "WSX_HEIGHT", "480", "Display height in pixels (see WSX_WIDTH)." },
     { 0, "WSX_WINDOW", "0", "1: run in a window on the Workbench instead of on a screen of its own. Same as the launcher's \"Workbench window\" box." },
     { 0, "WSX_VSYNC", "0", "1: wait for the display's vertical blank at every present. No tearing, but frames can be lost. Same as \"Wait for vsync\"." },
     { 0, "WSX_SHOWFPS", "0", "1: show the emulation's frames a second on screen (60 is full speed for NTSC, 50 for PAL). Same as \"Show FPS\"." },
@@ -113,4 +111,4 @@ static const struct WsxVar { UBYTE group; const char *name, *def, *desc; } vars[
     { 8, "MGLPPC_NOTCLFAST", "0", "1: no fast TCL draw path." },
     { 8, "MGLPPC_NOTCL7", "0", "1: no 7-dword TCL path." },
 };
-#define NVARS 100
+#define NVARS 98
