@@ -66,6 +66,7 @@ static const struct WsxVar { UBYTE group; const char *name, *def, *desc; } vars[
     { 4, "WSX_GL_NORSUB", "0", "1: do not use subtractive blending (PSX mode B-F becomes B x (1-F))." },
     { 4, "WSX_GL_NOASCALE", "0", "1: do not use MiniGL's alpha scale." },
     { 5, "WSX_CDASYNC", "1", "0: read the disc image synchronously." },
+    { 5, "WSX_CDHELPER", "1", "0: the disc image read through DOS packets (two PPC->68k calls a read) instead of WiiStation's own 68k reader process." },
     { 5, "WSX_CDRUN", "32", "Most sectors read at once ahead of the game (4..32)." },
     { 5, "WSX_CDSTALL", "1", "0: deliver a sector even while the game has not acknowledged the last CD interrupt." },
     { 5, "WSX_CDVERIFY", "0", "1: check every asynchronous read against a plain one (diagnosis)." },
@@ -111,4 +112,4 @@ static const struct WsxVar { UBYTE group; const char *name, *def, *desc; } vars[
     { 8, "MGLPPC_NOTCLFAST", "0", "1: no fast TCL draw path." },
     { 8, "MGLPPC_NOTCL7", "0", "1: no 7-dword TCL path." },
 };
-#define NVARS 98
+#define NVARS 99
