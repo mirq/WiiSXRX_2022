@@ -243,6 +243,16 @@ as well. This is how `minigl_ppc.dll` was deployed.
   when the packet's `dp_Res1` shows it answered (`[prof] cd image` lines).
   Never cache-flush/invalidate an exec MsgPort (a reply port's list) from
   the PPC: it hung the machine.
+- "68K received an illegal command packet" (powerpc.library requester,
+  2026-12-08, a Tekken 3 session from the launcher; the machine then hung):
+  the MiniGL DLL's 68k process ran on a 10000-byte stack in PPC memory
+  (`hyperion_dll/dll.c` in `libminigl.a`, linked into WiiStation). MiniGL's
+  dll.c now asks 131072 (the fix for the same error in the DOSBox port):
+  rebuild `lib/libminigl.a` (`make -f Makefile.import.gcc importlib`, delete
+  `obj/import/dll.o` first) before linking WiiStation, and check
+  `dllInternalLoadLibrary` has `lis r5,2`, not `li r5,10000`. The stack is
+  still in PPC memory (CreateNewProc from the PPC): if the error returns,
+  give the DLL the elf2warpos stub that swaps to a MEMF_LOCAL stack.
 - USB pad reports cost the 68k (2026-12-08): each xinput.class report goes
   through Poseidon/PrometheusUSB on the 68k, and that time starves MiniGL's
   host. A moving stick sent ~135 a second: Tekken 3 fight 59.71 -> 56.41
