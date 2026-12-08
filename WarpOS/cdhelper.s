@@ -13,7 +13,8 @@
 |     0 DOSBase   4 file handle (BPTR)   8 request number   12 file position
 |    16 buffer   20 length   24 done number   28 bytes read (or -1)
 |    32 quit   36 state (1 running, 2 gone)   40 our stack's top
-|    44 the stack CreateNewProc gave us
+|    44 the stack CreateNewProc gave us   48 most bytes a Read (0: all)
+|    52 pause: set while the PPC waits on MiniGL's host (a texture upload)
 |
 | Assemble: m68k-amigaos-as -m68020 --register-prefix-optional cdhelper.s -o cdhelper.o
 |           m68k-amigaos-objcopy -O binary -j .text cdhelper.o cdhelper.bin
@@ -36,10 +37,10 @@ start:
 loop:
         bsr     clear                   | the PPC's writes, not our cache's
         tst.l   32(a5)
-        bne.s   quit
+        bne.w   quit
         move.l  8(a5),d7
         cmp.l   24(a5),d7
-        beq.s   idle
+        beq.w   idle
         move.l  0(a5),a6
         move.l  12(a5),d4
         cmp.l   d6,d4
@@ -52,12 +53,41 @@ loop:
         addq.l  #1,d0
         beq.s   failed                  | -1: it failed
 noseek:
+        | In pieces of at most the chunk (0: all at once). The disk read
+        | keeps the 68k busy (PIO). MiniGL's host (priority -1) polls,
+        | so it only runs when we sleep: between pieces, while the PPC
+        | waits in a texture upload for the host to retire GPU work.
+        move.l  16(a5),a4               | where the next piece goes
+        move.l  20(a5),a3               | bytes still to read
+        moveq   #0,d5                   | bytes read
+piece:
+        move.l  a3,d3
+        move.l  48(a5),d0
+        beq.s   sized
+        cmp.l   d0,d3
+        bls.s   sized
+        move.l  d0,d3
+sized:
         move.l  4(a5),d1
-        move.l  16(a5),d2
-        move.l  20(a5),d3
+        move.l  a4,d2
         jsr     -42(a6)                 | Read
-        move.l  d0,d5
+        tst.l   d0
         bmi.s   failed2
+        beq.s   read
+        add.l   d0,d5
+        add.l   d0,a4
+        sub.l   d0,a3
+        cmp.l   d0,d3
+        bne.s   read                    | short: the end of the file
+        move.l  a3,d0
+        beq.s   read
+        bsr     clear
+        tst.l   52(a5)                  | the PPC waits in a texture upload:
+        beq.s   piece                   | MiniGL's host needs the 68k
+        moveq   #1,d1
+        jsr     -198(a6)                | Delay(1)
+        bra.s   piece
+read:
         move.l  d4,d6
         add.l   d5,d6
         bra.s   finish
@@ -65,18 +95,19 @@ failed:
         moveq   #-1,d5
         bra.s   finish
 failed2:
+        moveq   #-1,d5
         moveq   #-1,d6
 finish:
         bsr     clear                   | the data out of our cache
         move.l  d5,28(a5)
         move.l  d7,24(a5)               | done
         bsr     clear
-        bra.s   loop
+        bra.w   loop
 idle:
         move.l  0(a5),a6
         moveq   #1,d1
         jsr     -198(a6)                | Delay(1): 1/50 s
-        bra.s   loop
+        bra.w   loop
 quit:
         move.l  4.w,a6
         jsr     -132(a6)                | Forbid: the PPC frees us once it sees state 2

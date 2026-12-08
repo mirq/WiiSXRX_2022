@@ -243,6 +243,14 @@ as well. This is how `minigl_ppc.dll` was deployed.
   when the packet's `dp_Res1` shows it answered (`[prof] cd image` lines).
   Never cache-flush/invalidate an exec MsgPort (a reply port's list) from
   the PPC: it hung the machine.
+- Texture upload spikes during CD reads (2026-12-08): MiniGL's host
+  (68k, pri -1) polls, and gets no 68k time while a disc image read runs
+  (PIO), so uploads waiting for it to retire GPU work took 40-60 ms
+  (`[slowup]` lines: kind, texels, time, CD read in flight before/after).
+  The 68k reader (`WarpOS/cdhelper.s`) reads `WSX_CDCHUNK` sectors (4) at
+  a time and sleeps a tick between pieces while WiiStation waits in an
+  upload (pause word): 7-25 ms, fight 59.45 -> 59.68 fps. At priority -2
+  the reader starved (reads of 3-5 s).
 - The upload spikes (stage 10, 10-45 ms) are not pool waits: MiniGL's
   profile DLL shows pool wait 0 and no full copies, but some small
   `FrontendLmPoolCopy` runs ~15x slower than usual (bus contention with the

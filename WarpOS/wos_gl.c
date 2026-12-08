@@ -38,6 +38,7 @@
 
 #include "wos_sys.h"
 #include "wos_video.h"
+#include "wos_cdasync.h"
 #include "../Gamecube/wiiSXconfig.h"
 
 #pragma pack(push, 2)
@@ -278,9 +279,26 @@ unsigned int wos_twin_n;
 unsigned int wos_texpair[5][5];
 uint64_t wos_up_ticks[8];               /* time in glTexSubImage2D/glTexImage2D by kind */
 static int s_upk;
-#define WOS_UPB(k, n) (wos_up_texels[k] += (unsigned)(n), wos_up_calls[k]++, s_upk = (k))
-#define WOS_PROFUP(stmt) do { uint32_t _t0 = wos_tb_lo(); stmt; _t0 = wos_tb_lo() - _t0; \
-        wos_prof_ticks[WOS_PROF_TEXUP] += _t0; wos_up_ticks[s_upk] += _t0; } while (0)
+static unsigned s_upn;
+extern unsigned int wosgl_unsync_after;
+#define WOS_UPB(k, n) (wos_up_texels[k] += (unsigned)(n), wos_up_calls[k]++, s_upk = (k), s_upn = (unsigned)(n))
+/* An upload of 4 ms+ logs [slowup] (the first 60): kind, texels, time, and
+ * whether a CD image read was in flight before and after it. */
+static unsigned s_slowup_n, s_slowup_cd, s_up_all, s_up_cd;
+static void slowup(uint32_t ticks, int cd0)
+{
+    int cd1 = wos_cda_busy();
+    s_slowup_n++;
+    s_slowup_cd += (cd0 || cd1);
+    if (s_slowup_n <= 60)
+        wos_log("[slowup] kind %d texels %u: %lu us, cd read %d->%d, unsync %u, slow %u (cd %u), all %u (cd %u)",
+                s_upk, s_upn, (unsigned long)((uint64_t)ticks * 1000000u / wos_tb_hz()),
+                cd0, cd1, wosgl_unsync_after, s_slowup_n, s_slowup_cd, s_up_all, s_up_cd);
+}
+#define WOS_PROFUP(stmt) do { int _cd = wos_cda_busy(); s_up_all++; s_up_cd += _cd; if (_cd) wos_cda_pause(1); \
+        uint32_t _t0 = wos_tb_lo(); stmt; _t0 = wos_tb_lo() - _t0; if (_cd) wos_cda_pause(0); \
+        wos_prof_ticks[WOS_PROF_TEXUP] += _t0; wos_up_ticks[s_upk] += _t0; \
+        if (_t0 > wos_tb_hz() / 250) slowup(_t0, _cd); } while (0)
 
 /* GL_MGL_unsync_subimage. MiniGL updates a texture the GPU may still read
  * by copying it to a spare surface, and waits until the GPU is done with

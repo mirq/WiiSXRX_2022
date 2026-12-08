@@ -81,7 +81,7 @@ static void send(LONG type, LONG a2, LONG a3)
  * each read-ahead). Started with the image, stopped with it; when it cannot
  * start, the packets as before. SetEnv WSX_CDHELPER 0: the packets. */
 #include "cdhelper.h"
-enum { H_DOS, H_FH, H_REQ, H_POS, H_BUF, H_LEN, H_DONE, H_RES, H_QUIT, H_STATE, H_STACK, H_OLDSP, H_N };
+enum { H_DOS, H_FH, H_REQ, H_POS, H_BUF, H_LEN, H_DONE, H_RES, H_QUIT, H_STATE, H_STACK, H_OLDSP, H_CHUNK, H_PAUSE, H_N };
 #define HELPER_STACK 4096
 static volatile uint32_t *s_hc;     /* the control block (PPC memory, as the packets) */
 static void *s_hcode, *s_hstack;    /* the code and its stack (the Amiga's own memory) */
@@ -149,6 +149,7 @@ static int helper_start(void)
     s_hc[H_DOS] = (uint32_t)DOSBase;
     s_hc[H_FH] = (uint32_t)s_fh;
     s_hc[H_STACK] = (uint32_t)s_hstack + HELPER_STACK;
+    s_hc[H_CHUNK] = (uint32_t)wos_env_int("WSX_CDCHUNK", 4) * 2352;
     wos_cache_flush_data((void *)s_hc, H_N * 4);
     memcpy(code, wos_cdhelper, sizeof code);
     for (i = 0; i + 4 <= (int)sizeof code; i += 2)
@@ -166,7 +167,7 @@ static int helper_start(void)
     tags[0].ti_Tag = NP_Entry;      tags[0].ti_Data = (ULONG)s_hcode;
     tags[1].ti_Tag = NP_Name;       tags[1].ti_Data = (ULONG)"WiiStation CD reader";
     tags[2].ti_Tag = NP_StackSize;  tags[2].ti_Data = 2048;
-    tags[3].ti_Tag = NP_Priority;   tags[3].ti_Data = 0;
+    tags[3].ti_Tag = NP_Priority;   tags[3].ti_Data = 0;    /* below MiniGL's polling host (-1) it starved */
     tags[4].ti_Tag = TAG_END;       tags[4].ti_Data = 0;
     if (!CreateNewProc(tags)) {
         wos_log("[cd] CreateNewProc failed: DOS packets");
@@ -181,7 +182,8 @@ static int helper_start(void)
         return 0;
     }
     s_hseq = 0;
-    wos_log("[cd] image read by the 68k reader (no PPC->68k call a read)");
+    wos_log("[cd] image read by the 68k reader (no PPC->68k call a read), %lu bytes a Read",
+            (unsigned long)s_hc[H_CHUNK]);
     return 1;
 }
 
@@ -367,6 +369,20 @@ void wos_cda_close(void)
 int wos_cda_ok(void)
 {
     return s_ok;
+}
+
+/* While the PPC waits in a texture upload for MiniGL's host, the 68k
+ * reader sleeps between pieces of a read: the host polls at priority -1
+ * and gets no 68k time while a read runs (uploads took 40-60 ms). */
+void wos_cda_pause(int on)
+{
+    if (s_helper)
+        hc_put(H_PAUSE, (uint32_t)on);
+}
+
+int wos_cda_busy(void)                  /* the 68k still reading */
+{
+    return s_pending >= 0 && !arrived();
 }
 
 /* [prof]: jumps (sectors neither buffer held), waits for the run in flight,
